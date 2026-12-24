@@ -1,0 +1,44 @@
+{
+  "batch": "2026-12-承运商月结",
+  "note": "评测集：每条用例声明一个必须被检出的差异，回归时逐条比对。新增用例只能加不能删。",
+  "cases": [
+    {
+      "id": "E01",
+      "source": "duplicate",
+      "waybill_no": "WB1004",
+      "kind": "运费",
+      "desc": "同一票号同一费用项出现两次，金额与计费日完全一致 → 应判重复计费"
+    },
+    {
+      "id": "E02",
+      "source": "measurement",
+      "waybill_no": "WB1003",
+      "kind": "里程",
+      "desc": "账单里程 150km 与系统里程 120km 不一致 → 应判里程虚高"
+    },
+    {
+      "id": "E03",
+      "source": "price_check",
+      "waybill_no": "WB1002",
+      "kind": "单价",
+      "desc": "11 月运单按 12 月单价 2.80 计费，11 月报价表为 2.50 → 应判版本套错"
+    },
+    {
+      "id": "E04",
+      "source": "measurement",
+      "waybill_no": "WB1003",
+      "kind": "重量",
+      "desc": "实重 2.2t 未按 0.5t 进位至 2.5t → 双方向都可能错，需转人工"
+    }
+  ],
+  "negative_cases": [
+    {
+      "desc": "WB1005 实重 2.1t 已正确进位为 2.5t，不应报重量差异",
+      "expect_absent": ["measurement", "WB1005", "重量"]
+    },
+    {
+      "desc": "WB1001 单价与里程均一致，不应出现在任何差异中",
+      "expect_absent": ["any", "WB1001", "any"]
+    }
+  ]
+}
