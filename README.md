@@ -61,7 +61,9 @@ agents/
   merge.py        高嘉忆 —— 汇合与结算建议
 data/             三张样例表（账单 / 台账 / 报价表）
 tests/            回归测试 16 项 + 评测集
-out/              运行产物（执行图 JSON、Mermaid 图、草稿）
+main.py           演示入口
+render_graph.py   执行图出图脚本（零依赖，Edge headless）
+out/              运行产物（执行图 JSON、SVG、PNG、草稿）
 ```
 
 ## 五、怎么跑
@@ -71,12 +73,15 @@ out/              运行产物（执行图 JSON、Mermaid 图、草稿）
 ```bash
 python main.py                                  # 跑一遍完整流程
 python -m unittest discover -s tests -t . -v    # 跑回归测试
+python render_graph.py                          # 生成答辩用执行图 PNG
 ```
 
-运行后会打印：契约自检 → 差异清单 → 转人工队列 → 执行图 → 护栏日志，并写出三个文件：
+运行后会打印：契约自检 → 差异清单 → 转人工队列 → 执行图 → 护栏日志，并写出下列文件：
 
 - `out/execution_graph.json`：每步的输入指纹、输出摘要、决定、责任人
 - `out/execution_graph.mmd`：执行图（可直接粘进 Mermaid 渲染）
+- `out/execution_graph.svg`：矢量执行图（可任意缩放、可进 PPT）
+- `out/执行图-第11组.png`：答辩直接用的位图
 - `out/draft_settlement.json`：结算建议草稿 + 转人工队列
 
 ## 六、四个设计取舍
@@ -106,3 +111,13 @@ python -m unittest discover -s tests -t . -v    # 跑回归测试
 | 5 | 计量 | WB1004 | 实重 1.1t 未按 0.5t 进位 | 转人工 |
 
 （金额正数表示承运商多收、应追回）
+
+## 八、执行图
+
+`docs/execution_graph.svg` 是自动生成的矢量图，任意放大不失真，可直接插入 PPT；`out/执行图-第11组.png` 为位图。重新生成：
+
+```bash
+python render_graph.py
+```
+
+图里每个方框都标了「职责 + 责任人」，状态与检出条数来自 `out/execution_graph.json` 与 `out/draft_settlement.json`——不是手画稿，数据变了重跑即可。
