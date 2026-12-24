@@ -62,4 +62,3 @@ render_graph.py       根据运行产物生成 Mermaid 图
 请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。成员从自己的功能分支提交 PR，组长审核契约、测试、权限边界和失败处理后合并到 `main`。
 
 架构细节见 [docs/architecture.md](docs/architecture.md)，评测集说明见 [docs/evaluation.md](docs/evaluation.md)，答辩材料见 [docs/defense.md](docs/defense.md)。
-
