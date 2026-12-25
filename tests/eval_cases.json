@@ -29,6 +29,27 @@
       "waybill_no": "WB1003",
       "kind": "重量",
       "desc": "实重 2.2t 未按 0.5t 进位至 2.5t → 双方向都可能错，需转人工"
+    },
+    {
+      "id": "E05",
+      "source": "duplicate",
+      "waybill_no": "WB1008",
+      "kind": "运费",
+      "desc": "改单重计：12-05 旧单 252 元未作废，12-07 重开 270 元，计费日相差 2 天 → D2 转人工"
+    },
+    {
+      "id": "E06",
+      "source": "duplicate",
+      "waybill_no": "WB1009",
+      "kind": "运费",
+      "desc": "拆单：120km 一票拆成两笔，每笔各按全程口径计费 336 元 → D3 转人工"
+    },
+    {
+      "id": "E07",
+      "source": "duplicate",
+      "waybill_no": "WB1010",
+      "kind": "运费",
+      "desc": "跨月重计：11-15 与 12-10 各计费一次，台账 11-13 仅一次发运 → D4 转人工"
     }
   ],
   "negative_cases": [

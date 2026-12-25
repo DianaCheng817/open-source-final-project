@@ -62,3 +62,14 @@ render_graph.py       根据运行产物生成 Mermaid 图
 请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。成员从自己的功能分支提交 PR，组长审核契约、测试、权限边界和失败处理后合并到 `main`。
 
 架构细节见 [docs/architecture.md](docs/architecture.md)，评测集说明见 [docs/evaluation.md](docs/evaluation.md)，答辩材料见 [docs/defense.md](docs/defense.md)。
+
+## 重复计费样例
+
+闵敏补充了 D2、D3 和 D4 样例。运行演示时可用下列运单核对处理结果。
+
+| 规则 | 运单 | 判断依据 | 处理方式 |
+|---|---|---|---|
+| D1 同票重复 | WB1004 | 同一费用项、金额和日期完全相同 | 建议追回 168 元 |
+| D2 改单重计 | WB1008 | 252 元和 270 元两笔账单并存，旧单未作废 | 转人工 |
+| D3 拆单重计 | WB1009 | 120 公里运单拆成两笔，各按全程计费 | 转人工 |
+| D4 跨月重计 | WB1010 | 11 月和 12 月各计费一次 | 转人工 |
