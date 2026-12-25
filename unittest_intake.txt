@@ -1,0 +1,40 @@
+test_amount_not_matching_qty_times_price_dirty (tests.test_intake.TestDirtyDetection.test_amount_not_matching_qty_times_price_dirty) ... ok
+test_book_period_inverted_reported_as_issue (tests.test_intake.TestDirtyDetection.test_book_period_inverted_reported_as_issue) ... ok
+test_clean_row_passes (tests.test_intake.TestDirtyDetection.test_clean_row_passes) ... ok
+test_date_normalized_not_dirty (tests.test_intake.TestDirtyDetection.test_date_normalized_not_dirty) ... ok
+test_duplicate_bill_id_in_batch_dirty (tests.test_intake.TestDirtyDetection.test_duplicate_bill_id_in_batch_dirty) ... ok
+test_fuel_with_nonzero_distance_dirty (tests.test_intake.TestDirtyDetection.test_fuel_with_nonzero_distance_dirty) ... ok
+test_header_unit_and_inline_unit_conflict_dirty (tests.test_intake.TestDirtyDetection.test_header_unit_and_inline_unit_conflict_dirty) ... ok
+test_invalid_date_dirty (tests.test_intake.TestDirtyDetection.test_invalid_date_dirty) ... ok
+test_ledger_weight_missing_dirty (tests.test_intake.TestDirtyDetection.test_ledger_weight_missing_dirty) ... ok
+test_missing_bill_id_dirty (tests.test_intake.TestDirtyDetection.test_missing_bill_id_dirty) ... ok
+test_missing_qty_dirty (tests.test_intake.TestDirtyDetection.test_missing_qty_dirty) ... ok
+test_mixed_unit_bill_clean (tests.test_intake.TestDirtyDetection.test_mixed_unit_bill_clean)
+带单位的数值也能干净通过（1500m 里程 = 1.5km）。 ... ok
+test_negative_amount_dirty (tests.test_intake.TestDirtyDetection.test_negative_amount_dirty) ... ok
+test_qty_not_numeric_dirty (tests.test_intake.TestDirtyDetection.test_qty_not_numeric_dirty) ... ok
+test_stats_invariant_every_bill_accounted (tests.test_intake.TestDirtyDetection.test_stats_invariant_every_bill_accounted) ... ok
+test_unknown_charge_item_dirty (tests.test_intake.TestDirtyDetection.test_unknown_charge_item_dirty) ... ok
+test_waybill_not_in_ledger_dirty (tests.test_intake.TestDirtyDetection.test_waybill_not_in_ledger_dirty) ... ok
+test_alias_chinese (tests.test_intake.TestFieldMapping.test_alias_chinese) ... ok
+test_alias_english (tests.test_intake.TestFieldMapping.test_alias_english) ... ok
+test_case_insensitive (tests.test_intake.TestFieldMapping.test_case_insensitive) ... ok
+test_extra_alias_not_polluting_global (tests.test_intake.TestFieldMapping.test_extra_alias_not_polluting_global) ... ok
+test_unknown_columns_preserved (tests.test_intake.TestFieldMapping.test_unknown_columns_preserved) ... ok
+test_conflicting_units_rejected (tests.test_intake.TestUnitConversion.test_conflicting_units_rejected) ... ok
+test_distance_header_unit_hint (tests.test_intake.TestUnitConversion.test_distance_header_unit_hint) ... ok
+test_distance_km_passthrough (tests.test_intake.TestUnitConversion.test_distance_km_passthrough) ... ok
+test_distance_m_to_km (tests.test_intake.TestUnitConversion.test_distance_m_to_km) ... ok
+test_foreign_currency_rejected (tests.test_intake.TestUnitConversion.test_foreign_currency_rejected) ... ok
+test_identifier_never_converted (tests.test_intake.TestUnitConversion.test_identifier_never_converted) ... ok
+test_money_rmb_and_yuan (tests.test_intake.TestUnitConversion.test_money_rmb_and_yuan) ... ok
+test_negative_distance_reported (tests.test_intake.TestUnitConversion.test_negative_distance_reported) ... ok
+test_qty_thousand_separator (tests.test_intake.TestUnitConversion.test_qty_thousand_separator) ... ok
+test_unknown_unit_goes_dirty (tests.test_intake.TestUnitConversion.test_unknown_unit_goes_dirty) ... ok
+test_weight_kg_to_t (tests.test_intake.TestUnitConversion.test_weight_kg_to_t) ... ok
+test_weight_smallest_unit_g (tests.test_intake.TestUnitConversion.test_weight_smallest_unit_g) ... ok
+
+----------------------------------------------------------------------
+Ran 34 tests in 0.007s
+
+OK
