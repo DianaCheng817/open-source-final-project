@@ -1,64 +1,32 @@
-# 开源期末作业 · 运费对账与争议处理
+# 受理与标准化 Agent 产物包 · 蔡征芸
 
-**选题**：CASE 06 · 运费对账与争议处理（物流赛道 · 并行扇出模式 · 难度 ★★★）\n**团队**：上海杉达学院 2025 级计算机科学与技术（卓越班）第 11 组\n**课程**：开源创新思维（12428）
-
-## 项目目标
-
-系统把承运商账单与自家运单台账放在同一套字段和单位下核对。它先完成受理与标准化，再把单价、计量和重复计费分成三路并行检查，最后由汇合 Agent 生成带依据的结算建议草稿。系统不会自动结算、开票、修改台账或向承运商发送消息。
-
-```text
-受理与标准化
-       │
-       ├── 单价核对 ─────┐
-       ├── 计量口径核对 ─┼── 汇合与结算建议
-       └── 重复计费排查 ─┘
-```
-
-## 六人分工
-
-| 成员 | GitHub | 负责部分 | 对应 Skill |
-|---|---|---|---|
-| 成御萌（组长） | DianaCheng817 | 编排底座、治理与可观测性 | 扇出调度与汇合、护栏与执行图 |
-| 蔡征芸 | ZhengyunCai | 受理与标准化 Agent | 字段映射与脏数据识别 |
-| 藏智慧 | zzh-127 | 单价核对 Agent | 报价版本、最低收费与燃料附加费 |
-| 华心怡 | hahaaa520 | 计量口径核对 Agent | 里程与重量口径比对 |
-| 闵敏 | Mireya-mm | 重复计费排查 Agent | 同票、拆单与跳月重计识别 |
-| 高嘉忆 | gaojiayi0625 | 汇合与结算建议 Agent | 冲突裁决与草稿生成 |
-
-## 运行
-
-项目只使用 Python 标准库，建议 Python 3.10 或更高版本。
-
-```bash
-py -3 main.py
-py -3 -m unittest discover -s tests -t . -v
-py -3 render_graph.py
-```
-
-测试数量以 `tests/` 中实际发现的测试为准。当前基线包含 16 项底座回归测试，藏智慧的 PR 另外增加了 6 项单价核对专项测试，组长分支还增加了底座边界测试，CI 会在每个 PR 上重新计算总数。
+对应分工：**受理与标准化 Agent**，Skill：**字段映射与脏数据识别**
+分支：`feat/intake-caizhengyun`，提交：`bda56b8`（基于 `main@bfe7fe9`）
 
 ## 目录
 
-```text
-core/                 编排、契约、治理和执行图
-agents/               五个业务 Agent
-data/                 样例账单、台账和报价表
-tests/                回归测试和评测集
-docs/                 架构、评测与答辩材料
-render_graph.py       根据运行产物生成 Mermaid 图
+| 路径 | 说明 |
+|---|---|
+| `agents/intake.py` | 受理与标准化 Agent 完整实现（四步流水线：字段映射 → 单位换算 → 交叉校验 → 脏数据识别） |
+| `core/contract.py` | 仅在 `intake` 契约的 `output_schema` 追加 `stats` 与 `issues`（组长维护文件，需组长确认） |
+| `tests/test_intake.py` | 34 项专项单元测试（内存构造，不依赖 `data/` 共享样例） |
+| `intake-changes-bda56b8.patch` | 本次全部改动的 git 补丁（3 个文件） |
+| `PR_BODY.md` | PR 说明：分工、修改文件、输入输出、失败处理、验证命令 |
+| `run/main_output.txt` | `python main.py` 完整输出（DONE / 5 条差异 / 276.00 元 / 3 条转人工） |
+| `run/unittest_intake.txt` | `test_intake` 34 项明细 |
+| `run/unittest_all.txt` | 全量 55 项测试明细（55 passed） |
+
+## 与仓库的关系
+
+- 产物即 `git show bda56b8:` 的原样副本，可直接对照或贴回对应路径。
+- 改动实际位于同级工作树 `../wt-intake-caizhengyun`（同一分支），**原仓库 `main` 与已有文件未被改动**。
+- `intake-changes-bda56b8.patch` 可在干净的工作树/分支上 `git apply` 恢复本次提交内容。
+
+## 验证命令（在含本分支完整仓库内运行）
+
+```bash
+python -m unittest discover -s tests -t . -v   # Ran 55 tests ... OK
+python main.py                                  # status DONE
 ```
 
-## 治理规则
-
-- 每个委托契约必须写清目标、上下文、读写范围、产出格式、完成判定和失败处理。
-- 业务 Agent 只能产出建议、差异和人工队列。
-- `settlement`、`invoice`、`carrier_outbox` 等对外写入权限会在契约校验阶段被拒绝。
-- 动作白名单、越权文本拦截和差异去向完整性是生成草稿前的三道闸。
-- 临时错误允许退避重试，数据错误转人工，策略错误直接拒绝。
-- 并行环节超过半数失败时整批转人工，不拼接一个看似完整的结果。
-
-## 协作
-
-请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。成员从自己的功能分支提交 PR，组长审核契约、测试、权限边界和失败处理后合并到 `main`。
-
-架构细节见 [docs/architecture.md](docs/architecture.md)，评测集说明见 [docs/evaluation.md](docs/evaluation.md)，答辩材料见 [docs/defense.md](docs/defense.md)。
+> 样例数据下 `intake` 仅将 B007（`qty 缺失`，csv 第 8 行）记入 `dirty`，与基线差异清单一致。
