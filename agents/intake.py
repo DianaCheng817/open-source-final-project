@@ -24,9 +24,9 @@ class IntakeAgent(BaseAgent):
     agent_id = "intake"
 
     def handle(self, payload: dict[str, Any]) -> dict[str, Any]:
-        bills = _read("carrier_bill.csv")
-        ledger = _read("waybill_ledger.csv")
-        books = _read("price_book.csv")
+        bills = payload.get("carrier_bill") or _read("carrier_bill.csv")
+        ledger = payload.get("waybill_ledger") or _read("waybill_ledger.csv")
+        books = payload.get("price_book") or _read("price_book.csv")
 
         ledger_by_wb = {row["waybill_no"]: row for row in ledger}
         documents: list[dict[str, Any]] = []
@@ -34,32 +34,47 @@ class IntakeAgent(BaseAgent):
 
         for bill in bills:
             problems = []
-            if not bill["qty"].strip():
+            if not bill.get("qty", "").strip():
                 problems.append("qty 缺失")
-            if not bill["billing_date"].strip():
+            if not bill.get("billing_date", "").strip():
                 problems.append("billing_date 缺失")
-            wb = bill["waybill_no"].strip()
+            wb = bill.get("waybill_no", "").strip()
+            if not bill.get("bill_id", "").strip():
+                problems.append("bill_id 缺失")
+            if not bill.get("charge_item", "").strip():
+                problems.append("charge_item 缺失")
             if wb not in ledger_by_wb:
                 problems.append(f"运单 {wb} 在台账中不存在")
             if problems:
-                dirty.append({"bill_id": bill["bill_id"], "waybill_no": wb, "problems": problems})
+                dirty.append({"bill_id": bill.get("bill_id", ""), "waybill_no": wb, "problems": problems})
                 continue
 
             led = ledger_by_wb[wb]
+            numeric_fields = {
+                "qty": bill.get("qty"),
+                "unit_price": bill.get("unit_price"),
+                "amount": bill.get("amount"),
+                "charged_distance_km": bill.get("charged_distance"),
+                "system_distance_km": led.get("system_distance_km"),
+                "actual_weight_t": led.get("actual_weight_t"),
+                "billable_weight_t": led.get("billable_weight_t"),
+            }
+            converted: dict[str, float] = {}
+            for field, value in numeric_fields.items():
+                try:
+                    converted[field] = float(value)
+                except (TypeError, ValueError):
+                    problems.append(f"{field} 缺失或不是数字")
+            if problems:
+                dirty.append({"bill_id": bill.get("bill_id", ""), "waybill_no": wb, "problems": problems})
+                continue
             documents.append({
                 "bill_id": bill["bill_id"],
                 "waybill_no": wb,
                 "charge_item": bill["charge_item"],
                 "billing_date": bill["billing_date"],
-                "order_date": led["order_date"],
-                # 统一到「公里 / 吨 / 元」三套单位
-                "qty": float(bill["qty"]),
-                "unit_price": float(bill["unit_price"]),
-                "amount": float(bill["amount"]),
-                "charged_distance_km": float(bill["charged_distance"]),
-                "system_distance_km": float(led["system_distance_km"]),
-                "actual_weight_t": float(led["actual_weight_t"]),
-                "billable_weight_t": float(led["billable_weight_t"]),
+                "order_date": led.get("order_date", ""),
+                **converted,
             })
 
         return {
