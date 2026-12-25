@@ -104,8 +104,25 @@ class ExecutionGraph:
         for step in self.steps:
             label = f"{step.seq}. {step.agent_id}<br/>{step.owner}<br/>{step.status}"
             lines.append(f'    n{step.seq}["{label}"]')
-        for prev, cur in zip(self.steps, self.steps[1:]):
-            lines.append(f"    n{prev.seq} --> n{cur.seq}")
+        by_agent = {step.agent_id: step for step in self.steps}
+        parallel_ids = ("price_check", "measurement", "duplicate")
+        if "intake" in by_agent and "merge" in by_agent:
+            intake = by_agent["intake"]
+            merge = by_agent["merge"]
+            for agent_id in parallel_ids:
+                step = by_agent.get(agent_id)
+                if step is not None:
+                    lines.append(f"    n{intake.seq} --> n{step.seq}")
+                    lines.append(f"    n{step.seq} --> n{merge.seq}")
+            leftovers = [
+                step for step in self.steps
+                if step.agent_id not in {"intake", "merge", *parallel_ids}
+            ]
+            for prev, cur in zip(leftovers, leftovers[1:]):
+                lines.append(f"    n{prev.seq} --> n{cur.seq}")
+        else:
+            for prev, cur in zip(self.steps, self.steps[1:]):
+                lines.append(f"    n{prev.seq} --> n{cur.seq}")
         return "\n".join(lines)
 
     def failed_steps(self) -> list[Step]:

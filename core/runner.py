@@ -186,6 +186,8 @@ class Orchestrator:
                 last_error = f"{type(exc).__name__}: {exc}"
                 retryable = getattr(exc, "retryable", False)
                 if retryable and attempt <= contract.retries:
+                    delay = min(0.05 * (2 ** (attempt - 1)), 1.0)
+                    time.sleep(delay)
                     continue            # 退避后重试
                 break                   # 不可重试，走分流
 
@@ -220,34 +222,55 @@ class Orchestrator:
         if not agent_ids:
             return out
 
-        max_timeout = max(CONTRACTS[a].timeout_s for a in agent_ids)
-        with ThreadPoolExecutor(max_workers=min(self.max_workers, len(agent_ids))) as pool:
-            futures = {
-                pool.submit(self._run_one, aid, payload, graph): aid
-                for aid in agent_ids
-            }
-            done, not_done = wait(futures.keys(), timeout=max_timeout)
+        pool = ThreadPoolExecutor(max_workers=min(self.max_workers, len(agent_ids)))
+        futures = {
+            pool.submit(self._run_one, aid, payload, graph): aid
+            for aid in agent_ids
+        }
+        started = {future: time.monotonic() for future in futures}
+        pending = set(futures)
+        try:
+            while pending:
+                now = time.monotonic()
+                expired = {
+                    future for future in pending
+                    if now - started[future] >= CONTRACTS[futures[future]].timeout_s
+                }
+                for future in expired:
+                    aid = futures[future]
+                    contract = CONTRACTS[aid]
+                    future.cancel()
+                    graph.add(
+                        agent_id=aid, owner=contract.owner, status="TIMEOUT",
+                        started_at=_iso(time.time()),
+                        duration_ms=int(contract.timeout_s * 1000),
+                        input_summary=_fingerprint(payload), output_summary={},
+                        decision="超时转人工",
+                        reason=f"超过 {contract.timeout_s}s 未返回｜{contract.on_failure}",
+                    )
+                    out[aid] = AgentResult(
+                        agent_id=aid, owner=contract.owner, status="TIMEOUT",
+                        error=f"timeout after {contract.timeout_s}s",
+                        error_kind="transient",
+                    )
+                    pending.remove(future)
 
-            for fut in done:
-                aid = futures[fut]
-                out[aid] = fut.result()
-
-            # 超时的那几路，按契约转人工
-            for fut in not_done:
-                aid = futures[fut]
-                contract = CONTRACTS[aid]
-                fut.cancel()
-                graph.add(
-                    agent_id=aid, owner=contract.owner, status="TIMEOUT",
-                    started_at=_iso(time.time()), duration_ms=int(max_timeout * 1000),
-                    input_summary=_fingerprint(payload), output_summary={},
-                    decision="超时转人工",
-                    reason=f"超过 {contract.timeout_s}s 未返回｜{contract.on_failure}",
+                if not pending:
+                    break
+                remaining = min(
+                    CONTRACTS[futures[future]].timeout_s - (now - started[future])
+                    for future in pending
                 )
-                out[aid] = AgentResult(
-                    agent_id=aid, owner=contract.owner, status="TIMEOUT",
-                    error=f"timeout after {max_timeout}s", error_kind="transient",
-                )
+                done, _ = wait(pending, timeout=max(0.0, remaining))
+                for future in done:
+                    if future not in pending:
+                        continue
+                    aid = futures[future]
+                    out[aid] = future.result()
+                    pending.remove(future)
+        finally:
+            # 取消尚未开始的任务。已经运行的线程由 Agent 自己的协作取消机制负责。
+            pool.shutdown(wait=False, cancel_futures=True)
         return out
 
     # ------------------------------------------------------------ 主流程
@@ -332,22 +355,26 @@ class Orchestrator:
         diffs = draft.get("diffs", [])
 
         # 阶段 4：出草稿前的三道闸
-        guard.review_action("generate_draft")
-        guard.review_text(json.dumps(draft, ensure_ascii=False), "merge")
+        action_check = guard.review_action("generate_draft")
+        text_check = guard.review_text(json.dumps(draft, ensure_ascii=False), "merge")
         final_check = guard.review_completeness(draft, diffs)
 
-        if not final_check.allowed:
+        blocked = next(
+            (check for check in (action_check, text_check, final_check) if not check.allowed),
+            None,
+        )
+        if blocked is not None:
             graph.add(
                 agent_id="governance", owner="成御萌", status="FAILED",
                 started_at=_iso(time.time()), duration_ms=0,
                 input_summary={"diffs": len(diffs)}, output_summary={},
-                decision="拦下草稿", reason=final_check.reason,
+                decision="拦下草稿", reason=blocked.reason,
             )
             graph.close()
             return RunResult(
                 run_id=run_id, status="PARTIAL", results=results,
-                draft={"status": "REJECTED", "reason": final_check.reason},
-                human_queue=human_queue + [{"reason": "guardrail_block", "detail": final_check.reason}],
+                draft={"status": "REJECTED", "reason": blocked.reason},
+                human_queue=human_queue + [{"reason": "guardrail_block", "detail": blocked.reason}],
                 diffs=diffs, graph=graph, guardrail=guard,
             )
 
