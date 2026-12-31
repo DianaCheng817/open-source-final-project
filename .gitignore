@@ -3,3 +3,6 @@ __pycache__/
 out/
 .DS_Store
 .venv/
+
+/local.json
+/local.tmp
