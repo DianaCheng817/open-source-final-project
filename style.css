@@ -19,3 +19,13 @@ header{padding:10px 14px}header label,header select{width:100%;max-width:none}he
 .wrap td:first-child{font-size:14px;font-weight:bold}.wrap td button{padding:5px 16px;background:#e8f6f2}
 .cards .box:nth-child(3) svg{display:none}.num{font-size:23px}.cards .muted{font-size:12px}.entry{padding:22px}.entry label{margin:12px 0 6px}.hero{min-height:105px}.ring{width:94px}.ringArea{justify-content:space-between}.account{flex-wrap:wrap}dialog{padding:18px}
 }
+
+.access{display:flex;justify-content:space-between;margin:10px 0 0}
+.access button{color:#00766c;padding:4px 0}
+.entry .primary{margin-top:16px}
+aside{overflow-y:auto}
+aside .logo{margin-bottom:23px}
+aside button{padding-top:10px;padding-bottom:10px}
+dialog .primary{margin-top:18px}
+dialog select{width:100%}
+@media(max-width:930px){aside .logo{margin:0}}

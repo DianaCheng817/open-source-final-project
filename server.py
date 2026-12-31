@@ -11,6 +11,8 @@ keys=['carrier_bill','waybill_ledger','price_book']
 lock=threading.Lock()
 sessions={}
 db=Path(os.environ.get('HENGTU_HOME', str(root/'out'/'hengtu-local')))/'local.json'
+if not os.environ.get('HENGTU_HOME') and (root/'local.json').exists() and not db.exists():
+    db=root/'local.json'
 db.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
 def save():
     tmp=db.with_suffix('.tmp')
@@ -31,13 +33,73 @@ def compute(files,name):
     return dict(id=secrets.token_hex(6),name=name,at=time.strftime('%Y-%m-%d %H:%M'),count=len(data['carrier_bill']),draft=r.draft,queue=r.human_queue,steps=json.loads(r.graph.to_json())['steps'],guards=[x.reason for x in r.guardrail.log],reviews={})
 def derive(p,s):
     return hashlib.pbkdf2_hmac('sha256',p.encode(),bytes.fromhex(s),220000).hex()
-if db.exists():state=json.loads(db.read_text(encoding='utf8'))
+import re
+
+def now():
+    return time.strftime('%Y-%m-%d %H:%M')
+
+def credentials(pw):
+    if not isinstance(pw, str) or not 8 <= len(pw) <= 128 or not pw.strip():
+        raise ValueError('密码需为 8 至 128 位，不能全为空格')
+    salt = secrets.token_hex(16)
+    return {'salt':salt, 'pw':derive(pw,salt)}
+
+def matches(person, pw):
+    return isinstance(pw,str) and len(pw)<=128 and hmac.compare_digest(person['pw'],derive(pw,person['salt']))
+
+def invalidate(user):
+    for t,(owner,_) in list(sessions.items()):
+        if owner==user:
+            del sessions[t]
+    resets.pop(user,None)
+
+resets={}
+if db.exists():
+    state=json.loads(db.read_text(encoding='utf8'))
 else:
-    salt=secrets.token_hex(16)
     initial=secrets.token_urlsafe(12)
+    state=dict(**credentials(initial),runs=[compute({},'2026 年 12 月 · 示例月结')])
     print('First login: admin   Password:',initial,flush=True)
-    state=dict(salt=salt,pw=derive(initial,salt),runs=[compute({},'2026 年 12 月 · 示例月结')])
+if 'users' not in state:
+    state['users']={'admin':dict(role='admin',status='active',name='管理员',
+                                 salt=state.pop('salt'),pw=state.pop('pw'),at=now())}
     save()
+users=state['users']
+
+def public(user):
+    person=users[user]
+    return dict(user=user,**{k:person[k] for k in ('name','role','status','at')})
+
+def dashboard(user):
+    return dict(me=public(user),runs=state['runs'])
+
+def account_action(d,operator):
+    target=d['target']
+    person=users.get(target)
+    if not person or target=='admin':
+        raise ValueError('不可操作该账号')
+    action=d['action']
+    current=person['status']
+    if action=='reset' and current=='active':
+        code=secrets.token_urlsafe(15)
+        resets[target]=(code,time.time()+900)
+        return {'code':code}
+    if (action,current) in [('approve','pending'),('enable','disabled'),('role','active'),('approve','rejected')]:
+        if d.get('role') not in ('finance','manager'):
+            raise ValueError('请指定财务人员或财务主管')
+        person.update(status='active',role=d['role'])
+    elif action=='reject' and current=='pending':
+        person.update(status='rejected')
+    elif action=='disable' and current=='active':
+        person.update(status='disabled')
+    else:
+        raise ValueError('账号状态已变化，请刷新')
+    invalidate(target)
+    person.update(changedBy=operator,changedAt=now())
+    save()
+    return {'users':[public(k) for k in users]}
+
+
 class Handler(BaseHTTPRequestHandler):
     def reply(self,x,status=200,mime='application/json; charset=utf-8',cookie=None):
         if not isinstance(x,bytes):x=json.dumps(x,ensure_ascii=False,allow_nan=False).encode()
@@ -60,34 +122,101 @@ class Handler(BaseHTTPRequestHandler):
             token=SimpleCookie(self.headers.get('Cookie','')).get('htsession')
             token=token.value if token else ''
             with lock:
+                user=d.get('user','').strip().lower()
+                if self.path=='/register':
+                    name=d.get('name','').strip()
+                    if not re.fullmatch(r'[a-z0-9_]{3,24}',user) or not 1<=len(name)<=24:
+                        raise ValueError('请填写姓名，账号限 3 至 24 位字母、数字或下划线')
+                    if user in users:
+                        raise ValueError('此账号已存在，请登录或联系管理员')
+                    users[user]=dict(name=name,role='finance',status='pending',at=now(),**credentials(d['pw']))
+                    save()
+                    return self.reply({})
+                if self.path=='/reset':
+                    key,until=resets.get(user,('',0))
+                    if until<=time.time() or not hmac.compare_digest(key.encode(),d['code'].strip().encode()):
+                        raise ValueError('重置码无效或已过期，请联系管理员')
+                    users[user].update(credentials(d['pw']))
+                    invalidate(user)
+                    save()
+                    return self.reply({})
                 if self.path=='/login':
-                    if d.get('user')!='admin' or not hmac.compare_digest(state['pw'],derive(d['pw'],state['salt'])):return self.reply({'error':'账号或密码不正确'},401)
-                    sessions.pop(token,None);token=secrets.token_urlsafe(32);sessions[token]=time.time()+28800
-                    return self.reply(state['runs'],cookie=token)
-                if sessions.get(token,0)<time.time():return self.reply({'error':'请重新登录'},401)
+                    person=users.get(user)
+                    if not person or not matches(person,d['pw']):
+                        return self.reply({'error':'账号或密码不正确'},401)
+                    if person['status']!='active':
+                        return self.reply({'error':{'pending':'注册申请待管理员审批','rejected':'申请已被拒绝，请联系管理员','disabled':'账号已停用，请联系管理员'}[person['status']]},403)
+                    sessions.pop(token,None)
+                    token=secrets.token_urlsafe(32)
+                    sessions[token]=(user,time.time()+28800)
+                    return self.reply(dashboard(user),cookie=token)
+                user,expires=sessions.get(token,('',0))
+                if expires<=time.time() or users[user]['status']!='active':
+                    return self.reply({'error':'请重新登录'},401,cookie='')
+                person=users[user]
                 if self.path=='/logout':
-                    sessions.pop(token,None);return self.reply({},cookie='')
-                if self.path=='/run':
+                    sessions.pop(token,None)
+                    return self.reply({},cookie='')
+                if self.path in ('/users','/manage'):
+                    if person['role']!='admin':
+                        return self.reply({'error':'仅管理员可管理用户'},403)
+                    if self.path=='/users':
+                        return self.reply({'users':[public(k) for k in users]})
+                    return self.reply(account_action(d,user))
+                if self.path=='/password':
+                    if not matches(person,d['old']):
+                        raise ValueError('当前密码不正确')
+                    person.update(credentials(d['new']))
+                    invalidate(user)
+                    sessions[token]=(user,expires)
+                    save()
+                elif self.path=='/run':
                     r=compute(d['files'],d['name'].strip()[:48] or '月度对账')
                     json.dumps(r,allow_nan=False)
-                    state['runs'].insert(0,r);save()
-                elif self.path=='/review':
-                    r=next(x for x in state['runs'] if x['id']==d['id'])
-                    k=int(d['index'])
-                    if not 0<=k<len(r['queue']): raise ValueError('记录不存在')
-                    if d['note'].strip():r['reviews'][str(k)]={'note':d['note'].strip()[:500],'date':time.strftime('%Y-%m-%d %H:%M')}
-                    else:r['reviews'].pop(str(k),None)
+                    r['creator']=user
+                    state['runs'].insert(0,r)
                     save()
-                elif self.path=='/password':
-                    if not hmac.compare_digest(state['pw'],derive(d['old'],state['salt'])) or len(d['new'])<8:raise ValueError('当前密码不正确，或新密码不足 8 位')
-                    state['pw']=derive(d['new'],state['salt']);save();sessions.clear();sessions[token]=time.time()+28800
-                elif self.path!='/state':return self.reply({},404)
-                self.reply(state['runs'])
-        except Exception as e:self.reply({'error':str(e) if type(e)==ValueError else '数据格式异常，请使用 UTF-8 编码的 CSV 模板。'},400)
+                elif self.path in ('/review','/decision'):
+                    r=next(x for x in state['runs'] if x['id']==d['id'])
+                    decision=r.get('decision',{}).get('status')
+                    if self.path=='/review':
+                        if decision=='approved':
+                            raise ValueError('已审核通过，请先由主管或管理员重新打开')
+                        k=int(d['index'])
+                        if not 0<=k<len(r['queue']):
+                            raise ValueError('记录不存在')
+                        if d['note'].strip():
+                            r['reviews'][str(k)]={'note':d['note'].strip()[:500],'date':now(),'user':user}
+                        else:
+                            r['reviews'].pop(str(k),None)
+                    else:
+                        if person['role'] not in ('admin','manager'):
+                            return self.reply({'error':'仅财务主管或管理员可审核结算建议'},403)
+                        action=d['action']
+                        note=d['note'].strip()
+                        if action not in ('approved','returned') or not 1<=len(note)<=500:
+                            raise ValueError('请选择审核结论并填写理由')
+                        if action=='approved' and (decision=='approved' or len(r['reviews'])!=len(r['queue'])):
+                            raise ValueError('请先完成全部复核，已通过的批次不能重复审批')
+                        r['decision']=dict(user=user,status=action,note=note,date=now())
+                        r.setdefault('history',[]).append(r['decision'])
+                    save()
+                elif self.path!='/state':
+                    return self.reply({},404)
+                return self.reply(dashboard(user))
+        except ValueError as exc:
+            self.reply({'error':str(exc) if type(exc)==ValueError else '数据格式错误'},400)
+        except Exception:
+            self.reply({'error':'请求未完成，请检查输入或本地存储'},400)
+
 if __name__=='__main__':
     try:srv=ThreadingHTTPServer(('127.0.0.1',port),Handler)
     except OSError:
         print('Port 18761 already in use.');sys.exit(1)
+    if '--recover-admin' in sys.argv:
+        code=secrets.token_urlsafe(15)
+        resets['admin']=(code,time.time()+900)
+        print('One-time admin reset code (15 minutes):',code,flush=True)
     print(url,flush=True)
     if '--open' in sys.argv:threading.Timer(.5,lambda:webbrowser.open(url)).start()
     srv.serve_forever()
