@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import csv
 from datetime import date
+from decimal import Decimal
+from math import isfinite
 from pathlib import Path
 from typing import Any
 
@@ -205,24 +207,11 @@ def convert_value(field: str, raw: Any, unit_hint: str = "") -> tuple[float | No
     hint = str(unit_hint or "").strip()
     hint_key = hint.lower()
 
-    # ① 表头注解优先：整体是数字时用注解；带内联单位时若两者冲突也要报
+    # 纯数字用表头注解或默认单位；带内联单位时检查与注解是否冲突。
     parts = _split_unit(text)
-    if parts is None:                      # text 是纯数字
-        if hint:
-            if hint_key not in factors:
-                return None, f"单位「{hint}」无法识别（应为 {target}）"
-            try:
-                return float(text) * factors[hint_key], None
-            except (TypeError, ValueError):
-                return None, "不是数字"
-        try:
-            return float(text) * table["default"], None
-        except (TypeError, ValueError):
-            return None, "不是数字"
-
-    number_text, inline_unit = parts
-    if inline_unit == "" and not number_text:
-        return None, "缺失"
+    number_text, inline_unit = parts if parts is not None else (text, "")
+    if not inline_unit and hint and hint_key not in factors:
+        return None, f"单位「{hint}」无法识别（应为 {target}）"
 
     # 非数字（含合法单位）：纯中文字符串之类先判「不是数字」，再谈单位
     try:
@@ -235,10 +224,15 @@ def convert_value(field: str, raw: Any, unit_hint: str = "") -> tuple[float | No
             return None, f"单位「{inline_unit}」无法识别（应为 {target}）"
         if hint and hint_key in factors and hint_key != inline_unit.lower():
             return None, f"注解单位「{hint}」与值内单位「{inline_unit}」冲突"
-        return base * factors[inline_unit.lower()], None
+        factor = factors[inline_unit.lower()]
+    else:
+        factor = factors.get(hint_key, table["default"])
 
-    # 只有数字部分（例如 "-" 之类符号）
-    return base * table["default"], None
+    # 数值本身和单位放大都可能溢出，例如 1e309 米或 1e306 万元。
+    value = base * factor
+    if not isfinite(value):
+        return None, "数值超出可表示范围"
+    return value, None
 
 
 # ---------------------------------------------------------------- 主流程
@@ -389,7 +383,10 @@ class IntakeAgent(BaseAgent):
                 # 运费行：金额应等于 数量 × 单价（误差容许 1 分）
                 if charge_item == "运费" and qty > 0 and price > 0:
                     expect = round(qty * price, 2)
-                    if abs(amount - expect) > 0.01:
+                    # 1.01 - 1.00 的浮点差略大于 0.01，按十进制比较一分容差。
+                    if not isfinite(expect):
+                        problems.append("数量×单价超出可表示范围")
+                    elif abs(Decimal(str(amount)) - Decimal(str(expect))) > Decimal("0.01"):
                         problems.append(
                             f"金额与数量×单价不符：{amount} ≠ {qty}×{price}={expect}"
                         )
