@@ -45,6 +45,7 @@ ALIASES: dict[str, list[str]] = {
     "actual_weight_t": ["actual_weight_t", "actual_weight", "gross_weight", "实重", "实际重量"],
     "billable_weight_t": ["billable_weight_t", "billable_weight", "chargeable_weight", "计费重", "计费重量"],
     "system_distance_km": ["system_distance_km", "system_distance", "route_km", "system_km", "系统里程"],
+    "parent_id": ["parent_id", "amend_ref", "amend_id", "source_bill_id", "改单流水号", "改单依据", "原单号"],
 }
 
 REQUIRED = ["bill_id", "waybill_no", "charge_item", "billing_date"]
@@ -407,6 +408,10 @@ class IntakeAgent(BaseAgent):
                 })
                 continue
 
+            # 改单流水号：非强制字段，有则原样透传给下游判重（DuplicateAgent
+            # 用它把改单前后的两笔关联起来）；为空不进文档，保持 schema 干净。
+            parent_id = str(bill.get("parent_id", "")).strip()
+
             documents.append({
                 "bill_id": bill_id,
                 "waybill_no": wb,
@@ -420,6 +425,7 @@ class IntakeAgent(BaseAgent):
                 "system_distance_km": converted["system_distance_km"],
                 "actual_weight_t": converted["actual_weight_t"],
                 "billable_weight_t": converted["billable_weight_t"],
+                **({"parent_id": parent_id} if parent_id else {}),
                 **({"notes": notes} if notes else {}),
             })
 
