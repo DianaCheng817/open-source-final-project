@@ -1,5 +1,7 @@
-"""汇合与结算建议 Agent —— 负责人：高嘉忆（gaojiayi0625）
+"""汇合与结算建议 Agent —— 负责人：高嘉忆（GitHub: gaojiayi0625）｜本人账号单独提交
 Skill ⑤ 冲突裁决与草稿生成
+点名册验收对照：四路汇总与证据排序、同单去重防重复累计金额、
+                同运单疑点关联、结算草稿与人工复核清单、不直接出具结算单
 
 职责：汇总四路结论（单价、计量、重复计费、脏数据），裁决互相冲突的判定，
 按证据强弱排序，生成带依据的结算建议草稿和人工复核队列。
@@ -22,6 +24,7 @@ Skill ⑤ 冲突裁决与草稿生成
 from __future__ import annotations
 
 import json
+import math
 from collections import Counter, defaultdict
 from typing import Any
 
@@ -43,13 +46,16 @@ INPUT_KEYS = ("price_diffs", "measurement_diffs", "duplicate_flags", "dirty_list
 
 
 def _num(value: Any) -> float | None:
-    """把金额差转成 float；布尔/非数字一律视为缺失，不猜。"""
+    """把金额差转成 float；布尔/非数字/NaN/Inf 一律视为缺失，不猜。"""
     if value is None or isinstance(value, bool):
         return None
     try:
-        return round(float(value), 2)
+        result = float(value)
     except (TypeError, ValueError):
         return None
+    if not math.isfinite(result):
+        return None
+    return round(result, 2)
 
 
 def _text(value: Any) -> str:
@@ -92,6 +98,8 @@ class MergeAgent(BaseAgent):
         adjudications: list[dict[str, Any]] = []
         unresolved = self._adjudicate(rows, adjudications)
         feedback_log = self._apply_feedback(rows, payload.get("human_feedback"), adjudications)
+        # 反馈可把某条升级为可采纳；反馈后再守一次「同单只计一条」，防止绕过去重
+        self._enforce_single_actionable(rows, adjudications)
 
         # 契约 on_failure：两路结论直接矛盾且无法裁决时，整批转人工，不硬凑金额
         if unresolved:
@@ -220,15 +228,15 @@ class MergeAgent(BaseAgent):
 
     @staticmethod
     def _check_policy(payload: dict[str, Any]) -> None:
-        """上游若夹带红线动作或越权表述，直接拒绕，不进入草稿。"""
-        for key in INPUT_KEYS:
+        """上游四路结论与人工反馈若夹带红线动作或越权表述，直接拒绕，不进入草稿。"""
+        for key in (*INPUT_KEYS, "human_feedback"):
             items = payload.get(key)
             if not isinstance(items, list):
                 continue
             for item in items:
                 if not isinstance(item, dict):
                     continue
-                for field in ("action", "next_action", "disposition"):
+                for field in ("action", "next_action", "disposition", "decision"):
                     val = _text(item.get(field))
                     if val in FORBIDDEN_ACTIONS:
                         raise PolicyError(f"汇合输入 {key} 含红线动作「{val}」，拒绝生成草稿")
@@ -274,10 +282,12 @@ class MergeAgent(BaseAgent):
                             "reason": "同单同口径金额方向相反且证据等级相同，无法裁决",
                         })
 
-            # ② 同单多路并存：建立关联说明（不同口径不互相否定）
-            sources = sorted({r["source"] for r in group})
+            # ② 同单多路并存：建立关联说明（不同口径不互相否定；脏数据不参与口径关联，保留原始异常原因）
+            sources = sorted({r["source"] for r in group if r["source"] != "intake"})
             if len(sources) > 1:
                 for row in group:
+                    if row["source"] == "intake":
+                        continue
                     others = [s for s in sources if s != row["source"]]
                     row["linked_sources"] = others
                     note = "同单存在 " + "/".join(others) + " 路结论，复核时合并核定，避免重复主张"
@@ -343,6 +353,8 @@ class MergeAgent(BaseAgent):
         for item in feedback:
             if not isinstance(item, dict):
                 raise DataError("human_feedback 中存在非字典项")
+            if not any(_text(item.get(f)) for f in ("bill_id", "waybill_no", "kind", "rule_id", "source")):
+                raise DataError("human_feedback 缺少定位字段（bill_id / waybill_no / kind / rule_id / source），拒绝全批套用")
             decision = _text(item.get("decision"))
             if decision not in ("confirm_human", "confirm_action", "override_to_human"):
                 raise DataError(f"不支持的人工反馈类型：{decision}")
@@ -375,6 +387,45 @@ class MergeAgent(BaseAgent):
                     "reason": row["feedback_reason"],
                 })
         return applied
+
+    @classmethod
+    def _enforce_single_actionable(
+        cls,
+        rows: list[dict[str, Any]],
+        adjudications: list[dict[str, Any]],
+    ) -> None:
+        """人工反馈可能把同单第二条升级为可采纳；反馈后再次保证同单只计一条。"""
+        groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for row in rows:
+            key = _group_key(row)
+            if key:
+                groups[key].append(row)
+        for key, group in groups.items():
+            actionable = [r for r in group if r["disposition"] in ACTIONABLE_DISPOSITIONS]
+            if len(actionable) <= 1:
+                continue
+            actionable.sort(key=_row_key)
+            actionable.sort(key=cls._evidence_key, reverse=True)
+            winner = actionable[0]
+            for loser in actionable[1:]:
+                loser["disposition"] = "route_to_human"
+                loser["route_to_human"] = True
+                loser["amount_counted"] = False
+                loser["superseded_by"] = winner["source"] + ":" + winner["kind"]
+                loser["conflict_note"] = (
+                    loser.get("conflict_note", "")
+                    + f"；人工反馈后同单仍由 {winner['source']}/{winner['kind']} 主口径承接金额，"
+                      "本条转人工，不重复计入可追回金额"
+                ).strip("；")
+                adjudications.append({
+                    "type": "AMOUNT_DEDUP",
+                    "rule": "人工反馈后同单仍只允许一条主口径计入可追回金额",
+                    "key": key,
+                    "winner": {"source": winner["source"], "kind": winner["kind"],
+                               "confidence": winner["confidence"], "amount_gap": winner["amount_gap"]},
+                    "superseded": {"source": loser["source"], "kind": loser["kind"],
+                                   "confidence": loser["confidence"], "amount_gap": loser["amount_gap"]},
+                })
 
     @staticmethod
     def _feedback_matches(row: dict[str, Any], feedback: dict[str, Any]) -> bool:
