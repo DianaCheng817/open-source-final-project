@@ -205,6 +205,14 @@ class TestDuplicatePipeline(unittest.TestCase):
         self.assertEqual(f["rule_id"], "D2")
         self.assertTrue(f["route_to_human"])
 
+    def test_d2_amend_ref_from_parent_id(self):
+        """E1：样例数据带 parent_id 时，D2 证据应引用改单流水号。"""
+        f = self.dupes.get("WB1008")
+        self.assertIsNotNone(f, "WB1008 改单重计未检出")
+        self.assertEqual(f["evidence"].get("amend_ref"), "AM20261208-01")
+        self.assertIn("AM20261208-01", f["detail"])
+        self.assertTrue(f["evidence"]["parent_id_linked"])
+
     def test_d3_split_case_detected(self):
         f = self.dupes.get("WB1009")
         self.assertIsNotNone(f, "WB1009 拆单未检出")
