@@ -1,8 +1,9 @@
 """汇合与结算建议 Agent 专项回归测试 —— 负责人：高嘉忆（GitHub: gaojiayi0625）｜本人账号单独提交
 
-15 项专项覆盖：冲突裁决、同单金额去重、证据等级排序、跨路关联、
-              不可裁决整批转人工、少收方向、脏数据分流、
-              人工反馈回流、DataError/PolicyError 失败分类、护栏兼容与排序确定性。
+24 项专项覆盖：冲突裁决、同单金额去重、证据等级排序、跨路关联、
+              不可裁决整批转人工、少收方向、脏数据分流、人工反馈回流、
+              DataError/PolicyError 失败分类、护栏兼容与排序确定性，以及
+              NaN/Inf 金额、反馈定位校验、反馈后防双计、空输入等边界。
 运行：python -m unittest discover -s tests -t . -v
 """
 
@@ -220,6 +221,121 @@ class TestMergeAdjudication(unittest.TestCase):
         self.assertEqual(
             [d["bill_id"] for d in first["draft"]["diffs"]], ["B1", "B2", "B3"]
         )
+
+    # ---------- 边界与防护 ----------
+
+    def test_non_finite_amount_gap_treated_as_missing(self):
+        """NaN/Inf 金额视为缺失并转人工，不污染草稿或产出非法 JSON。"""
+        out = self.agent.handle({"price_diffs": [
+            price_diff("B1", gap=float("nan")),
+            price_diff("B2", gap=float("inf")),
+            price_diff("B3", gap=float("-inf")),
+        ]})
+        draft = out["draft"]
+        self.assertEqual(draft["recoverable_amount"], 0.0)
+        self.assertEqual(draft["suspected_undercharge"], 0.0)
+        self.assertTrue(all(d["amount_gap"] is None for d in draft["diffs"]))
+        self.assertEqual(len(out["human_queue"]), 3)
+        json.dumps(draft, allow_nan=False)
+
+    def test_feedback_requires_locator(self):
+        """人工反馈必须带定位字段，拒绝无条件的全批套用。"""
+        with self.assertRaises(DataError):
+            self.agent.handle({
+                "duplicate_flags": [duplicate_flag()],
+                "human_feedback": [{"decision": "override_to_human", "reason": "复核"}],
+            })
+
+    def test_feedback_cannot_double_count_same_bill(self):
+        """反馈把同单第二条升级为可采纳后，仍只保留证据最强的一条计入金额。"""
+        out = self.agent.handle({
+            "price_diffs": [price_diff("B1", gap=24.0, confidence="high")],
+            "measurement_diffs": [measure_diff("B1", gap=84.0, confidence="high")],
+            "human_feedback": [
+                {"bill_id": "B1", "source": "measurement", "decision": "confirm_action",
+                 "reason": "人工确认计量口径", "reviewer": "复核员"},
+            ],
+        })
+        by_source = {d["source"]: d for d in out["draft"]["diffs"]}
+        self.assertEqual(by_source["price_check"]["disposition"], "reject_bill_line")
+        self.assertEqual(by_source["measurement"]["disposition"], "route_to_human")
+        self.assertEqual(out["draft"]["recoverable_amount"], 24.0)
+        self.assertTrue(any(
+            a["type"] == "AMOUNT_DEDUP" and "人工反馈后" in a["rule"]
+            for a in out["draft"]["adjudications"]
+        ))
+
+    def test_feedback_policy_violation_raises_policy_error(self):
+        """人工反馈的越权表述与红线动作同样被拦截，不进入草稿。"""
+        with self.assertRaises(PolicyError):
+            self.agent.handle({
+                "duplicate_flags": [duplicate_flag()],
+                "human_feedback": [
+                    {"waybill_no": "WB1", "decision": "override_to_human", "reason": "已自动结算"},
+                ],
+            })
+        with self.assertRaises(PolicyError):
+            self.agent.handle({
+                "duplicate_flags": [duplicate_flag()],
+                "human_feedback": [{"waybill_no": "WB1", "decision": "auto_settle"}],
+            })
+
+    def test_feedback_unmatched_target_changes_nothing(self):
+        """反馈定位不到任何差异时不改动原结果，也不虚记反馈生效数。"""
+        payload = {"duplicate_flags": [duplicate_flag("WB1", gap=168.0, confidence="high")]}
+        baseline = self.agent.handle(payload)
+        out = self.agent.handle({
+            **payload,
+            "human_feedback": [{"bill_id": "NOT_EXIST", "decision": "override_to_human"}],
+        })
+        self.assertEqual(out, baseline)
+        self.assertEqual(out["draft"]["summary"]["feedback_applied_count"], 0)
+
+    def test_route_to_human_flag_blocks_actionable(self):
+        """上游显式要求转人工时，即便高置信度且正向金额也不自动采纳。"""
+        out = self.agent.handle({
+            "price_diffs": [price_diff("B1", gap=24.0, confidence="high", route_to_human=True)],
+        })
+        self.assertEqual(out["draft"]["recoverable_amount"], 0.0)
+        self.assertEqual(out["draft"]["diffs"][0]["disposition"], "route_to_human")
+        self.assertEqual(len(out["human_queue"]), 1)
+
+    def test_cross_bill_duplicate_links_waybill_without_double_count(self):
+        """同运单跨账单的重复计费与单价疑点建立关联，各自独立主张、提示合并核定。"""
+        out = self.agent.handle({
+            "duplicate_flags": [duplicate_flag("WB1", gap=168.0, confidence="high",
+                                               bill_ids=["B1", "B2"])],
+            "price_diffs": [price_diff("B9", "WB1", gap=24.0, confidence="high")],
+        })
+        self.assertEqual(out["draft"]["recoverable_amount"], 192.0)
+        self.assertTrue(any(a["type"] == "WAYBILL_LINK" for a in out["draft"]["adjudications"]))
+
+    def test_empty_inputs_produce_valid_empty_draft(self):
+        """四路均为空列表时产出合法空草稿，每路输入仍被接受。"""
+        out = self.agent.handle({
+            "price_diffs": [], "measurement_diffs": [],
+            "duplicate_flags": [], "dirty_list": [],
+        })
+        draft = out["draft"]
+        self.assertEqual(draft["status"], "DRAFT")
+        self.assertEqual(draft["diff_count"], 0)
+        self.assertEqual(draft["recoverable_amount"], 0.0)
+        self.assertEqual(len(out["human_queue"]), 0)
+        guard = Guardrail()
+        self.assertTrue(guard.review_text(json.dumps(draft, ensure_ascii=False), "merge").allowed)
+        self.assertTrue(guard.review_completeness(draft, draft["diffs"]).allowed)
+
+    def test_dirty_same_bill_not_counted(self):
+        """脏数据与可采纳差异同属一张账单时，脏数据只进人工队列、不参与金额。"""
+        out = self.agent.handle({
+            "price_diffs": [price_diff("B1", gap=24.0)],
+            "dirty_list": [{"bill_id": "B1", "problems": ["计费日非法"]}],
+        })
+        self.assertEqual(out["draft"]["recoverable_amount"], 24.0)
+        self.assertEqual(out["draft"]["diff_count"], 1)
+        self.assertEqual(len(out["human_queue"]), 1)
+        self.assertEqual(out["human_queue"][0]["source"], "intake")
+        self.assertEqual(out["human_queue"][0]["reason"], "计费日非法")
 
 
 if __name__ == "__main__":
