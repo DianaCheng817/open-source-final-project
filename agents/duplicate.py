@@ -26,6 +26,8 @@ from agents.base import BaseAgent
 AMEND_DAY_WINDOW = 3
 # D3 拆单：每笔 qty 与台账口径的允许偏差
 SPLIT_QTY_TOLERANCE = 0.05
+# F0 票号错录提示：票号编辑距离阈值（≤1 视为仅一位之差）
+TYPO_EDIT_DISTANCE = 1
 
 CONF_RANK = {"high": 3, "medium": 2, "low": 1}
 
@@ -35,6 +37,19 @@ def _parse_day(s: str) -> date | None:
         return date.fromisoformat(str(s).strip())
     except ValueError:
         return None
+
+
+def _edit_distance(a: str, b: str) -> int:
+    """两个字符串的编辑距离（Levenshtein），用于票号近似的提示性判断。"""
+    if a == b:
+        return 0
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
+        prev = cur
+    return prev[-1]
 
 
 class DuplicateAgent(BaseAgent):
@@ -57,6 +72,9 @@ class DuplicateAgent(BaseAgent):
             flag = self._classify(waybill_no, item, docs)
             if flag:
                 flags.append(flag)
+
+        # F0 票号错录提示：桶间扫描，只提示不判定
+        flags.extend(self._fuzzy_hint(buckets))
 
         # 高置信度在前，同置信度按票号排序，保证输出可复现
         flags.sort(key=lambda f: (-CONF_RANK[f["confidence"]], f["waybill_no"]))
@@ -188,3 +206,62 @@ class DuplicateAgent(BaseAgent):
             "判定规则（金额/日期/数量组合证据不足），转人工复核"
         )
         return base_flag("FALLBACK", detail, ev, "low")
+
+    # ------------------------------------------------------------------
+    def _fuzzy_hint(
+        self, buckets: dict[tuple[str, str], list[dict[str, Any]]]
+    ) -> list[dict[str, Any]]:
+        """F0 票号错录提示：不同票号、同费用项、同金额、同计费日，
+        且票号编辑距离 ≤1 → 疑似其中一笔票号错录。
+
+        提示性输出：不判定哪一笔错、不进追回口径（两笔金额相同，差值为 0），
+        一律转人工核对承运商原始单据。正常连号运单（如 WB1011/WB1012）
+        即使同为同日同价，也只会收到提示而非定性结论。
+        """
+        groups: dict[tuple[str, float, str], list[dict[str, Any]]] = defaultdict(list)
+        for (waybill_no, item), docs in buckets.items():
+            for d in docs:
+                groups[(item, d["amount"], d["billing_date"])].append(d)
+
+        emitted: set[tuple[str, str]] = set()
+        flags: list[dict[str, Any]] = []
+        for (item, amount, bdate), docs in sorted(groups.items()):
+            for i in range(len(docs)):
+                for j in range(i + 1, len(docs)):
+                    a, b = docs[i], docs[j]
+                    if a["waybill_no"] == b["waybill_no"]:
+                        continue
+                    pair = tuple(sorted((a["waybill_no"], b["waybill_no"])))
+                    if pair in emitted:
+                        continue
+                    dist = _edit_distance(*pair)
+                    if dist > TYPO_EDIT_DISTANCE:
+                        continue
+                    emitted.add(pair)
+                    flags.append({
+                        "waybill_no": pair[0],
+                        "charge_item": item,
+                        "kind": item,  # 与评测集/汇合 Agent 的差异字段对齐
+                        "rule_id": "F0",
+                        "bill_ids": [a["bill_id"], b["bill_id"]],
+                        "times": 2,
+                        "detail": (
+                            f"票号 {pair[0]} 与 {pair[1]} 仅 {dist} 位之差，且计费日 "
+                            f"{bdate}、费用项「{item}」、金额 {amount:.2f} 元完全相同，"
+                            "疑似其中一笔票号错录；本条仅提示不判定，"
+                            "转人工核对承运商原始单据"
+                        ),
+                        "evidence": {
+                            "rule": "F0 票号错录提示",
+                            "waybills": list(pair),
+                            "amount": amount,
+                            "date": bdate,
+                            "edit_distance": dist,
+                            "hint_only": True,
+                        },
+                        # 两笔金额相同，不构成多收，不进追回口径
+                        "amount_gap": round(abs(a["amount"] - b["amount"]), 2),
+                        "confidence": "low",
+                        "route_to_human": True,
+                    })
+        return flags

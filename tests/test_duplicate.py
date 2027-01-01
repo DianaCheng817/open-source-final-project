@@ -10,7 +10,13 @@ from __future__ import annotations
 import unittest
 from typing import Any
 
-from agents.duplicate import AMEND_DAY_WINDOW, SPLIT_QTY_TOLERANCE, DuplicateAgent
+from agents.duplicate import (
+    AMEND_DAY_WINDOW,
+    SPLIT_QTY_TOLERANCE,
+    TYPO_EDIT_DISTANCE,
+    DuplicateAgent,
+    _edit_distance,
+)
 
 
 def doc(bill_id: str, wb: str, item: str, billing_date: str,
@@ -230,6 +236,58 @@ class TestDuplicatePipeline(unittest.TestCase):
         self.assertIsNotNone(f, "WB1004 纯重复未检出")
         self.assertEqual(f["rule_id"], "D1")
         self.assertEqual(f["confidence"], "high")
+
+
+class TestFuzzyWaybillHint(unittest.TestCase):
+    """F0 票号错录提示（第二批增强 2）：只提示不判定，一律转人工。"""
+
+    def setUp(self):
+        self.agent = DuplicateAgent()
+
+    def test_f0_fires_for_near_identical_waybills(self):
+        flags = self.agent.handle({"documents": [
+            doc("B1", "WB2201", "运费", "2026-12-20", 90, 252.0),
+            doc("B2", "WB2202", "运费", "2026-12-20", 90, 252.0),
+        ]})["flags"]
+        self.assertEqual(len(flags), 1)
+        f = flags[0]
+        self.assertEqual(f["rule_id"], "F0")
+        self.assertEqual(f["confidence"], "low")
+        self.assertTrue(f["route_to_human"])
+        self.assertEqual(f["amount_gap"], 0.0)
+        self.assertTrue(f["evidence"]["hint_only"])
+
+    def test_f0_not_fired_for_same_waybill(self):
+        # 同票号两笔同日同金额走 D1，不该出 F0
+        flags = self.agent.handle({"documents": [
+            doc("B1", "WB2203", "运费", "2026-12-20", 90, 252.0),
+            doc("B2", "WB2203", "运费", "2026-12-20", 90, 252.0),
+        ]})["flags"]
+        self.assertEqual([f["rule_id"] for f in flags], ["D1"])
+
+    def test_f0_not_fired_when_edit_distance_too_far(self):
+        flags = self.agent.handle({"documents": [
+            doc("B1", "WB2204", "运费", "2026-12-20", 90, 252.0),
+            doc("B2", "WB2299", "运费", "2026-12-20", 90, 252.0),
+        ]})["flags"]
+        self.assertEqual(flags, [])
+
+    def test_f0_not_fired_when_amounts_or_dates_differ(self):
+        flags = self.agent.handle({"documents": [
+            doc("B1", "WB2205", "运费", "2026-12-20", 90, 252.0),
+            doc("B2", "WB2206", "运费", "2026-12-21", 90, 252.0),
+            doc("B3", "WB2207", "运费", "2026-12-20", 90, 280.0),
+            doc("B4", "WB2208", "运费", "2026-12-21", 90, 280.0),
+        ]})["flags"]
+        self.assertEqual(flags, [])
+
+    def test_edit_distance_basics(self):
+        self.assertEqual(_edit_distance("WB1011", "WB1012"), 1)
+        self.assertEqual(_edit_distance("WB1002", "WB1010"), 2)
+        self.assertEqual(_edit_distance("ABC", "ABC"), 0)
+
+    def test_typo_threshold_constant(self):
+        self.assertEqual(TYPO_EDIT_DISTANCE, 1)
 
 
 if __name__ == "__main__":
