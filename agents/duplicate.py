@@ -135,6 +135,11 @@ class DuplicateAgent(BaseAgent):
         if len(set(amounts)) > 1 and day_span is not None and day_span <= AMEND_DAY_WINDOW:
             qty_note = "数量一致，" if len(set(qtys)) == 1 else ""
             amend_ref = next(iter(parent_ids)) if linked else None
+            # 交叉佐证：新旧两笔单价不一致 → 疑似改单同时调价，提示与单价核对路交叉确认。
+            # duplicate 只读 normalized_docs，拿不到 price_check 的差异结果，
+            # 这里用文档里自带的 unit_price 自证，不越契约读权限。
+            prices = [round(d.get("unit_price", 0.0), 4) for d in docs]
+            price_hint = len(set(prices)) > 1
             ev = {
                 "rule": "D2 改单重计",
                 "amounts": amounts,
@@ -142,10 +147,17 @@ class DuplicateAgent(BaseAgent):
                 "max_day_gap": day_span,
                 "qty_consistent": len(set(qtys)) == 1,
                 "parent_id_linked": linked,
+                "unit_prices": prices,
+                "unit_price_hint": price_hint,
                 **({"amend_ref": amend_ref} if linked else {}),
             }
             amend_note = (
                 f"改单流水 {amend_ref} 关联确认，" if linked else ""
+            )
+            cross_note = (
+                f"；新旧两笔单价不一致（{'/'.join(f'{p:.2f}' for p in prices)}），"
+                "疑似改单同时调价，建议与单价核对路交叉确认"
+                if price_hint else ""
             )
             detail = (
                 f"同票号 {waybill_no} 的「{item}」{n} 笔金额不同"
@@ -153,6 +165,7 @@ class DuplicateAgent(BaseAgent):
                 f"计费日相差 {day_span} 天，{qty_note}"
                 f"{amend_note}"
                 "疑似改单后旧记录未作废，转人工核对改单流水"
+                f"{cross_note}"
             )
             return base_flag("D2", detail, ev, "medium")
 

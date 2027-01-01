@@ -181,6 +181,58 @@ class TestDuplicateSkill(unittest.TestCase):
         self.assertIn("flags", out)
 
 
+class TestCrossRefHint(unittest.TestCase):
+    """D2 与单价路的交叉佐证（第二批增强 3）。"""
+
+    def setUp(self):
+        self.agent = DuplicateAgent()
+
+    def run_flags(self, *docs):
+        return self.agent.handle({"documents": list(docs)})["flags"]
+
+    def test_d2_unit_price_hint_when_prices_differ(self):
+        flags = self.run_flags(
+            doc("B1", "WB2301", "运费", "2026-12-05", 90, 252.0, unit_price=2.8),
+            doc("B2", "WB2301", "运费", "2026-12-07", 90, 270.0, unit_price=3.0),
+        )
+        self.assertEqual(len(flags), 1)
+        f = flags[0]
+        self.assertEqual(f["rule_id"], "D2")
+        self.assertTrue(f["evidence"]["unit_price_hint"])
+        self.assertIn("单价不一致", f["detail"])
+        self.assertIn("单价核对路", f["detail"])
+
+    def test_d2_no_hint_when_prices_same(self):
+        flags = self.run_flags(
+            doc("B1", "WB2302", "运费", "2026-12-05", 80, 224.0),
+            doc("B2", "WB2302", "运费", "2026-12-07", 80, 200.0),
+        )
+        self.assertEqual(len(flags), 1)
+        f = flags[0]
+        self.assertEqual(f["rule_id"], "D2")
+        self.assertFalse(f["evidence"]["unit_price_hint"])
+        self.assertNotIn("单价不一致", f["detail"])
+
+    def test_wb1008_pipeline_cross_ref(self):
+        """样例 WB1008：改单重计 + 新单单价 3.00 与旧单 2.80 不一致 → 佐证提示。"""
+        from core.runner import Orchestrator
+        from agents.intake import IntakeAgent
+        from agents.price_check import PriceCheckAgent
+        from agents.measurement import MeasurementAgent
+        from agents.merge import MergeAgent
+        orch = Orchestrator({
+            "intake": IntakeAgent(), "price_check": PriceCheckAgent(),
+            "measurement": MeasurementAgent(), "duplicate": DuplicateAgent(),
+            "merge": MergeAgent(),
+        })
+        result = orch.run({"batch_id": "cross-ref-batch"})
+        f = next(d for d in result.diffs
+                 if d["source"] == "duplicate" and d["waybill_no"] == "WB1008")
+        self.assertTrue(f["evidence"]["unit_price_hint"])
+        self.assertEqual(f["evidence"]["unit_prices"], [2.8, 3.0])
+        self.assertIn("单价核对路", f["detail"])
+
+
 class TestDuplicatePipeline(unittest.TestCase):
     """集成层：用 data/ 真实样例跑完整管线，验证 D2/D3/D4 端到端可检出。
 
